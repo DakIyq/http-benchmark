@@ -1,0 +1,31 @@
+global:
+  scrape_interval: 1s
+  evaluation_interval: 1s
+
+rule_files:
+  - rules.yml
+
+# Only one of the two collectors runs at a time (benchmark.sh picks); the other target
+# just shows as down. Both keep bench-* containers only.
+scrape_configs:
+  # Docker and rootful Podman.
+  - job_name: cadvisor
+    static_configs:
+      - targets: ["cadvisor:8080"]
+    metric_relabel_configs:
+      - source_labels: [name]
+        regex: bench-.+
+        action: keep
+
+  # Rootless Podman.
+  - job_name: podman
+    scrape_interval: 2s
+    scrape_timeout: 2s
+    static_configs:
+      - targets: ["podman-exporter:9882"]
+    metric_relabel_configs:
+      - source_labels: [name]
+        regex: bench-.+
+        action: keep
+
+  # k6 pushes its own metrics through remote write; nothing to scrape for it.

@@ -1,0 +1,84 @@
+{
+  "uid": "rest-benchmark",
+  "title": "REST API benchmark",
+  "tags": ["benchmark"],
+  "timezone": "browser",
+  "refresh": "5s",
+  "time": { "from": "now-30m", "to": "now" },
+  "schemaVersion": 39,
+  "templating": {
+    "list": [
+      {
+        "name": "service",
+        "label": "Server",
+        "type": "custom",
+        "query": "go,rust,dotnet,spring",
+        "multi": true,
+        "includeAll": true,
+        "current": { "text": "All", "value": "$__all" }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1, "type": "timeseries", "title": "Throughput (requests/s)",
+      "gridPos": { "x": 0, "y": 0, "w": 12, "h": 9 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "reqps", "min": 0 }, "overrides": [] },
+      "targets": [
+        { "refId": "A", "legendFormat": "{{testid}}",
+          "expr": "sum by (testid) (rate(k6_http_reqs_total{scenario=\"main\", target=~\"$service\"}[$__rate_interval]))" }
+      ]
+    },
+    {
+      "id": 2, "type": "timeseries", "title": "Latency p99",
+      "gridPos": { "x": 12, "y": 0, "w": 12, "h": 9 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "s", "min": 0 }, "overrides": [] },
+      "targets": [
+        { "refId": "A", "legendFormat": "{{testid}}",
+          "expr": "max by (testid) (k6_http_req_duration_p99{scenario=\"main\", target=~\"$service\"})" }
+      ]
+    },
+    {
+      "id": 3, "type": "timeseries", "title": "Server CPU (cores)",
+      "gridPos": { "x": 0, "y": 9, "w": 12, "h": 9 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "none", "decimals": 2, "min": 0 }, "overrides": [] },
+      "targets": [
+        { "refId": "A", "legendFormat": "{{service}}",
+          "expr": "rate(bench:container_cpu_seconds_total{service=~\"$service\"}[$__rate_interval])" }
+      ]
+    },
+    {
+      "id": 4, "type": "timeseries", "title": "Server memory",
+      "gridPos": { "x": 12, "y": 9, "w": 12, "h": 9 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "bytes", "min": 0 }, "overrides": [] },
+      "targets": [
+        { "refId": "A", "legendFormat": "{{service}}",
+          "expr": "bench:container_memory_bytes{service=~\"$service\"}" }
+      ]
+    },
+    {
+      "id": 5, "type": "timeseries", "title": "Error rate",
+      "gridPos": { "x": 0, "y": 18, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0 }, "overrides": [] },
+      "targets": [
+        { "refId": "A", "legendFormat": "{{testid}}",
+          "expr": "max by (testid) (k6_http_req_failed_rate{scenario=\"main\", target=~\"$service\"})" }
+      ]
+    },
+    {
+      "id": 6, "type": "timeseries", "title": "Load generator CPU (cores) — if this hits its limit, k6 is the bottleneck",
+      "gridPos": { "x": 12, "y": 18, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "none", "decimals": 2, "min": 0 }, "overrides": [] },
+      "targets": [
+        { "refId": "A", "legendFormat": "k6",
+          "expr": "rate(bench:container_cpu_seconds_total{service=\"loadgen\"}[$__rate_interval])" }
+      ]
+    }
+  ]
+}

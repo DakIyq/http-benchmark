@@ -1,0 +1,35 @@
+# Collector-neutral series used by the k6 teardown and the Grafana dashboard.
+# `service` is the container name without the "bench-" prefix:
+# go, rust, dotnet, spring, loadgen, prometheus, grafana, cadvisor, podman-exporter.
+#
+# Sources (only one runs at a time; `or` prefers cAdvisor if both do):
+#   CPU     cAdvisor container_cpu_usage_seconds_total  | podman-exporter podman_container_cpu_seconds_total
+#   Memory  cAdvisor container_memory_working_set_bytes | podman-exporter podman_container_mem_usage_bytes
+#   Both memory figures are cgroup usage minus inactive file cache (the "working set").
+groups:
+  - name: bench
+    interval: 1s
+    rules:
+      - record: bench:container_cpu_seconds_total
+        expr: |
+          sum by (service) (
+            label_replace(container_cpu_usage_seconds_total{name=~"bench-.+"},
+                          "service", "$1", "name", "bench-(.+)")
+          )
+          or
+          sum by (service) (
+            label_replace(podman_container_cpu_seconds_total{name=~"bench-.+"},
+                          "service", "$1", "name", "bench-(.+)")
+          )
+
+      - record: bench:container_memory_bytes
+        expr: |
+          sum by (service) (
+            label_replace(container_memory_working_set_bytes{name=~"bench-.+"},
+                          "service", "$1", "name", "bench-(.+)")
+          )
+          or
+          sum by (service) (
+            label_replace(podman_container_mem_usage_bytes{name=~"bench-.+"},
+                          "service", "$1", "name", "bench-(.+)")
+          )

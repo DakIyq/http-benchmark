@@ -1,0 +1,126 @@
+# Benchmark stack. Works with `docker compose` and `podman compose` (podman-compose 1.0.6+).
+# Drive it with ./benchmark.sh rather than by hand: it starts one server at a time.
+#
+# Services are always started by name (podman-compose 1.0.6 has no --profile support),
+# so a bare `compose up` would start every server at once. Don't do that.
+#
+# Per-container CPU and memory come from one of two collectors (benchmark.sh picks):
+#   cadvisor         Docker, and rootful Podman
+#   podman-exporter  rootless Podman
+# Both feed the same bench:* recording rules (benchmark/prometheus/rules.yml).
+#
+# CPU pinning is applied by benchmark.sh with `<engine> update --cpuset-cpus`, because
+# podman-compose 1.0.6 ignores the `cpuset` key.
+
+name: benchmark
+
+x-server: &server
+  cpus: ${SERVER_CPUS:-4}
+  mem_limit: ${SERVER_MEM:-1g}
+  environment:
+    PORT: "8080"
+
+services:
+  # ---- Implementations under test (one runs at a time) ------------------------
+  go:
+    <<: *server
+    build: { context: ./golang, args: { RUN_TESTS: "${RUN_TESTS:-true}" } }
+    image: localhost/benchmark/go:latest
+    container_name: bench-go
+    ports: ["127.0.0.1:8081:8080"]
+
+  rust:
+    <<: *server
+    build: { context: ./rustlang, args: { RUN_TESTS: "${RUN_TESTS:-true}" } }
+    image: localhost/benchmark/rust:latest
+    container_name: bench-rust
+    ports: ["127.0.0.1:8082:8080"]
+
+  dotnet:
+    <<: *server
+    build: { context: ./dotnet, args: { RUN_TESTS: "${RUN_TESTS:-true}" } }
+    image: localhost/benchmark/dotnet:latest
+    container_name: bench-dotnet
+    ports: ["127.0.0.1:8083:8080"]
+
+  spring:
+    <<: *server
+    build: { context: ./springboot, args: { RUN_TESTS: "${RUN_TESTS:-true}" } }
+    image: localhost/benchmark/spring:latest
+    container_name: bench-spring
+    ports: ["127.0.0.1:8084:8080"]
+
+  # ---- Load generator (started with `compose run --name bench-loadgen k6 ...`) --
+  k6:
+    image: docker.io/grafana/k6:2.4.0
+    cpus: ${LOADGEN_CPUS:-8}
+    # Must be able to write benchmark/results on the host; benchmark.sh sets this per engine.
+    user: "${LOADGEN_USER:-0}"
+    volumes: ["./benchmark:/benchmark:z"]
+    environment:
+      K6_PROMETHEUS_RW_SERVER_URL: http://prometheus:9090/api/v1/write
+      K6_PROMETHEUS_RW_TREND_STATS: "p(50),p(90),p(99),p(99.9),max"
+      K6_PROMETHEUS_RW_PUSH_INTERVAL: 1s
+      PROM_URL: http://prometheus:9090
+
+  # ---- Monitoring ---------------------------------------------------------------
+  prometheus:
+    image: docker.io/prom/prometheus:v3.16.0
+    container_name: bench-prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=30d
+      - --web.enable-remote-write-receiver
+    volumes:
+      - ./benchmark/prometheus:/etc/prometheus:ro,z
+      - prometheus-data:/prometheus
+    ports: ["127.0.0.1:9090:9090"]
+
+  grafana:
+    image: docker.io/grafana/grafana:12.0.10
+    container_name: bench-grafana
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/benchmark.json
+    volumes:
+      - ./benchmark/grafana/provisioning:/etc/grafana/provisioning:ro,z
+      - ./benchmark/grafana/dashboards:/var/lib/grafana/dashboards:ro,z
+    ports: ["127.0.0.1:3000:3000"]
+
+  # Docker and rootful Podman. Reads container cgroups directly.
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:v0.52.1
+    container_name: bench-cadvisor
+    privileged: true
+    devices: ["/dev/kmsg"]
+    command:
+      - --housekeeping_interval=1s
+      - --docker_only=false
+      - --store_container_labels=false
+      - --disable_metrics=advtcp,cpu_topology,disk,diskIO,hugetlb,percpu,process,referenced_memory,resctrl,sched,tcp,udp
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro          # docker.sock, or podman/podman.sock for rootful Podman
+      - /sys:/sys:ro
+      - /dev/disk/:/dev/disk:ro
+      # /var/lib/docker for Docker, /var/lib/containers for Podman (set by benchmark.sh).
+      - ${CONTAINER_STORAGE:-/var/lib/docker}:${CONTAINER_STORAGE:-/var/lib/docker}:ro
+
+  # Rootless Podman. Asks the Podman API for per-container stats.
+  podman-exporter:
+    image: quay.io/navidys/prometheus-podman-exporter:v1.21.2
+    container_name: bench-podman-exporter
+    # Root inside a rootless container is your own user on the host, which owns the socket.
+    user: "0"
+    security_opt: ["label=disable"]
+    command: ["--collector.enhance-metrics"]
+    environment:
+      CONTAINER_HOST: unix:///run/podman/podman.sock
+    volumes:
+      - ${PODMAN_SOCKET:-/run/user/1000/podman/podman.sock}:/run/podman/podman.sock
+
+volumes:
+  prometheus-data:

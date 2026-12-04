@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="Benchmark.Tests/Benchmark.Tests.csproj" />
+  <Project Path="Benchmark/Benchmark.csproj" />
+</Solution>
